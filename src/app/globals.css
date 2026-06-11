@@ -133,3 +133,103 @@ body {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+/* ------------------------------------------------------------------ */
+/* Polish layer — additive utilities & microinteraction keyframes      */
+/* ------------------------------------------------------------------ */
+
+/* keyboard focus ring — überall sichtbar, nie per Maus aufdringlich */
+:focus-visible {
+  outline: 2px solid rgb(0 255 163 / 0.75);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* animated gradient wordmark (Hero & Brettmitte) */
+@keyframes gradient-pan {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.gradient-text {
+  background-image: linear-gradient(
+    100deg,
+    #00ffa3 0%,
+    #7dffd0 30%,
+    #ffd24d 52%,
+    #00ffa3 74%,
+    #36f4b5 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradient-pan 7s ease-in-out infinite;
+}
+
+/* shine sweep für Primary-Buttons */
+@keyframes shine {
+  0%,
+  55% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  95%,
+  100% {
+    transform: translateX(160%) skewX(-18deg);
+  }
+}
+
+.btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgb(255 255 255 / 0.32) 50%,
+    transparent 80%
+  );
+  transform: translateX(-140%) skewX(-18deg);
+  animation: shine 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* weiche Kanten für Ticker/Marquees */
+.fade-x {
+  mask-image: linear-gradient(90deg, transparent, black 6%, black 94%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, black 6%, black 94%, transparent);
+}
+
+/* sanftes Heben von Karten beim Hover */
+.lift {
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+}
+
+/* Bewegung respektvoll reduzieren */
+@media (prefers-reduced-motion: reduce) {
+  .animate-ticker,
+  .animate-float,
+  .gradient-text,
+  .btn-shine::after {
+    animation: none;
+  }
+}
