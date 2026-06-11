@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------ */
+/* HUSTLEPOLY design tokens — "Bloomberg-Terminal trifft Berghain"     */
+/* Dark terminal-luxe: deep navy, neon bull-green, gold accents.       */
+/* ------------------------------------------------------------------ */
+
+@theme {
+  /* surfaces */
+  --color-night-950: #05070d;
+  --color-night-900: #0a0e1a;
+  --color-night-800: #101627;
+  --color-night-700: #182038;
+  --color-night-600: #232e4d;
+
+  /* signals */
+  --color-bull: #00ffa3; /* up / success / primary accent */
+  --color-bear: #ff4d6d; /* down / danger */
+  --color-gold: #ffd24d; /* money / premium */
+  --color-ice: #9bb4d8; /* muted text on dark */
+
+  /* property groups (keep in sync with GROUPS in src/lib/board.ts) */
+  --color-grp-sidehustle: #a07855;
+  --color-grp-delivery: #4fc3f7;
+  --color-grp-fintech: #ff5ca8;
+  --color-grp-ecommerce: #ff9f43;
+  --color-grp-mobility: #ff5252;
+  --color-grp-unicorn: #ffd600;
+  --color-grp-tech: #00c853;
+  --color-grp-mainhattan: #536dfe;
+
+  /* fonts — CSS vars are set by next/font in src/app/layout.tsx */
+  --font-display: var(--font-space-grotesk), "Segoe UI", system-ui, sans-serif;
+  --font-body: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), Consolas, ui-monospace, monospace;
+
+  --animate-ticker: ticker 45s linear infinite;
+  --animate-float: float 5s ease-in-out infinite;
+  --animate-pulse-bull: pulse-bull 2.2s ease-in-out infinite;
+}
+
+@keyframes ticker {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes pulse-bull {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(0 255 163 / 0.35);
+  }
+  50% {
+    box-shadow: 0 0 22px 4px rgb(0 255 163 / 0.18);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Base                                                                */
+/* ------------------------------------------------------------------ */
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--color-night-950);
+  background-image:
+    radial-gradient(1100px 500px at 80% -10%, rgb(83 109 254 / 0.13), transparent),
+    radial-gradient(900px 420px at 0% 110%, rgb(0 255 163 / 0.07), transparent);
+  color: #e8eefb;
+  font-family: var(--font-body);
+  min-height: 100dvh;
+}
+
+::selection {
+  background: rgb(0 255 163 / 0.3);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-night-600) transparent;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared utility classes                                              */
+/* ------------------------------------------------------------------ */
+
+/* frosted panel */
+.glass {
+  background: rgb(16 22 39 / 0.72);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgb(155 180 216 / 0.12);
+  border-radius: 1rem;
+}
+
+/* premium card border glow */
+.neon-edge {
+  border: 1px solid rgb(0 255 163 / 0.35);
+  box-shadow:
+    0 0 18px rgb(0 255 163 / 0.12),
+    inset 0 0 18px rgb(0 255 163 / 0.05);
+}
+
+.gold-edge {
+  border: 1px solid rgb(255 210 77 / 0.45);
+  box-shadow:
+    0 0 18px rgb(255 210 77 / 0.12),
+    inset 0 0 18px rgb(255 210 77 / 0.05);
+}
+
+/* big display headlines */
+.display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+/* tabular money figures */
+.money {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

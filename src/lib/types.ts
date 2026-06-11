@@ -1,0 +1,425 @@
+/**
+ * HUSTLEPOLY — Das deutsche Finance-Bro-Monopoly
+ * ==============================================
+ * Shared type contract for engine, realtime server and UI.
+ *
+ * MONEY UNIT: all amounts are in "k€" (tausend Euro).
+ * `200` means 200.000 € — display via formatMoney().
+ */
+
+/* ------------------------------------------------------------------ */
+/* Constants                                                           */
+/* ------------------------------------------------------------------ */
+
+export const BOARD_SIZE = 40;
+export const GO_POSITION = 0;
+export const JAIL_POSITION = 10;
+export const FREE_PARKING_POSITION = 20;
+export const GO_TO_JAIL_POSITION = 30;
+
+export const START_CASH = 1500; // "Pre-Seed von deinen Eltern"
+export const GO_SALARY = 200; // Gehaltseingang
+export const JAIL_FINE = 50; // Kaution
+export const MAX_JAIL_TURNS = 3;
+export const TOTAL_HOUSES = 32; // "Offices" — Gewerbeflächen sind knapp
+export const TOTAL_HOTELS = 12; // "Unicorn-HQs"
+export const MIN_PLAYERS = 2;
+export const MAX_PLAYERS = 6;
+export const MIN_BID_INCREMENT = 10;
+export const MORTGAGE_INTEREST = 1.1; // Rückkauf: Hypothek * 1,1 (aufgerundet)
+export const MAX_LOG_EVENTS = 120;
+
+/* ------------------------------------------------------------------ */
+/* Tokens (Spielfiguren)                                               */
+/* ------------------------------------------------------------------ */
+
+export type TokenId =
+  | "weste"
+  | "porsche"
+  | "rolex"
+  | "shaker"
+  | "scooter"
+  | "bitcoin"
+  | "macbook"
+  | "espresso";
+
+export interface TokenMeta {
+  id: TokenId;
+  emoji: string;
+  label: string;
+  flavor: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Board / Tiles                                                       */
+/* ------------------------------------------------------------------ */
+
+export type ColorGroup =
+  | "sidehustle" // Hustle-Ecke (braun)
+  | "delivery" // Liefer-Kiez Berlin (hellblau)
+  | "fintech" // Fintech-Valley (pink)
+  | "ecommerce" // E-Commerce-Meile (orange)
+  | "mobility" // Mobility-Boulevard (rot)
+  | "unicorn" // Einhorn-Allee (gelb)
+  | "tech" // Tech-Olymp (grün)
+  | "mainhattan"; // Mainhattan (dunkelblau)
+
+export interface GroupMeta {
+  name: string;
+  color: string; // hex, matches --color-grp-* tokens in globals.css
+  size: number; // number of streets in group
+}
+
+export type CardDeck = "hustle" | "linkedin";
+
+interface TileBase {
+  id: number; // 0..39, clockwise from GO
+  name: string;
+  icon: string; // emoji
+  tagline: string; // meme flavor text
+}
+
+export interface StreetTile extends TileBase {
+  type: "street";
+  group: ColorGroup;
+  price: number;
+  /** [base, 1 Office, 2 Offices, 3 Offices, 4 Offices, Unicorn-HQ] */
+  rent: [number, number, number, number, number, number];
+  houseCost: number; // cost per Office; Unicorn-HQ costs the same on top of 4 Offices
+}
+
+export interface StationTile extends TileBase {
+  type: "station";
+  price: number; // 200
+  /** rent by number of stations owned: [1,2,3,4] => 25/50/100/200 */
+}
+
+export interface UtilityTile extends TileBase {
+  type: "utility";
+  price: number; // 150
+  /** rent = dice * 4 (one owned) or dice * 10 (both owned) */
+}
+
+export interface TaxTile extends TileBase {
+  type: "tax";
+  amount: number;
+}
+
+export interface CardTile extends TileBase {
+  type: "card";
+  deck: CardDeck;
+}
+
+export interface CornerTile extends TileBase {
+  type: "go" | "jail" | "free-parking" | "go-to-jail";
+}
+
+export type Tile =
+  | StreetTile
+  | StationTile
+  | UtilityTile
+  | TaxTile
+  | CardTile
+  | CornerTile;
+
+export type OwnableTile = StreetTile | StationTile | UtilityTile;
+
+export function isOwnable(tile: Tile): tile is OwnableTile {
+  return (
+    tile.type === "street" || tile.type === "station" || tile.type === "utility"
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Cards (Hustle-Karten = Chance, LinkedIn-Karten = Gemeinschaft)      */
+/* ------------------------------------------------------------------ */
+
+export type CardEffect =
+  | { kind: "money"; amount: number } // + erhalten / - zahlen
+  | { kind: "move-to"; tileId: number; collectGo: boolean }
+  | { kind: "move-rel"; offset: number } // negativ = rückwärts (kein GO-Gehalt rückwärts)
+  | { kind: "goto-jail" }
+  | { kind: "jail-free" } // Strafverteidiger-Joker, wird gehalten
+  | { kind: "repairs"; perHouse: number; perHotel: number }
+  | { kind: "money-from-each"; amount: number } // von jedem Mitspieler kassieren
+  | { kind: "nearest"; of: "station" | "utility"; rentMultiplier: number };
+// rentMultiplier: station => Miete x2; utility => Würfelsumme x10 (frisch würfeln)
+
+export interface GameCard {
+  id: string;
+  deck: CardDeck;
+  text: string;
+  icon: string;
+  effect: CardEffect;
+}
+
+/* ------------------------------------------------------------------ */
+/* Game state                                                          */
+/* ------------------------------------------------------------------ */
+
+export interface PlayerState {
+  id: string; // stable uuid, survives reconnects
+  name: string;
+  token: TokenId;
+  cash: number; // k€
+  position: number; // 0..39
+  inJail: boolean;
+  jailTurns: number; // failed doubles attempts while in jail
+  getOutOfJailCards: number; // Strafverteidiger-Joker
+  bankrupt: boolean;
+  connected: boolean;
+}
+
+export interface TileOwnership {
+  ownerId: string | null;
+  /** 0..4 Offices, 5 = Unicorn-HQ. Only meaningful for streets. */
+  houses: number;
+  mortgaged: boolean;
+}
+
+export type GamePhase =
+  | "awaiting-roll" // current player must roll (or use jail actions)
+  | "awaiting-buy" // current player landed on unowned property: buy or decline
+  | "auction" // property is being auctioned
+  | "awaiting-debt" // a player owes more than they have: raise funds or go bankrupt
+  | "awaiting-end" // current player may manage assets / trade, then end turn
+  | "game-over";
+
+export interface AuctionState {
+  tileId: number;
+  highestBid: number; // 0 = no bid yet
+  highestBidderId: string | null;
+  /** player ids still in the auction, in bidding order */
+  activeIds: string[];
+  /** whose turn it is to bid or pass */
+  turnId: string;
+}
+
+export interface TradeSide {
+  cash: number;
+  properties: number[]; // tile ids (streets must have 0 houses in the whole group)
+  jailCards: number;
+}
+
+export interface TradeOffer {
+  id: string;
+  fromId: string;
+  toId: string;
+  offer: TradeSide; // what `from` gives
+  request: TradeSide; // what `from` wants from `to`
+}
+
+export interface DebtState {
+  debtorId: string;
+  /** null = owed to the bank (Finanzamt etc.) */
+  creditorId: string | null;
+  amount: number;
+  reason: string;
+}
+
+export type GameEventType =
+  | "roll"
+  | "move"
+  | "salary"
+  | "buy"
+  | "rent"
+  | "tax"
+  | "card"
+  | "jail"
+  | "jail-free"
+  | "build"
+  | "sell"
+  | "mortgage"
+  | "unmortgage"
+  | "auction-start"
+  | "auction-bid"
+  | "auction-pass"
+  | "auction-won"
+  | "trade-proposed"
+  | "trade-accepted"
+  | "trade-declined"
+  | "trade-cancelled"
+  | "debt"
+  | "bankrupt"
+  | "turn"
+  | "win"
+  | "info";
+
+export interface GameEvent {
+  id: number;
+  type: GameEventType;
+  text: string; // human-readable German log line
+  playerId?: string;
+  tileId?: number;
+  amount?: number;
+  /** present for type === "card": UI shows a card modal */
+  card?: { deck: CardDeck; text: string; icon: string };
+  /** present for type === "roll": [d1, d2] */
+  dice?: [number, number];
+}
+
+export interface GameState {
+  roomId: string;
+  phase: GamePhase;
+  /** array order == turn order */
+  players: PlayerState[];
+  currentPlayerId: string;
+  /** last dice roll of the current turn (null before first roll) */
+  dice: [number, number] | null;
+  /** consecutive doubles of current player this turn (3 => U-Haft) */
+  doublesCount: number;
+  /** keyed by tile id; only ownable tiles present */
+  properties: Record<number, TileOwnership>;
+  auction: AuctionState | null;
+  trades: TradeOffer[];
+  /** card indices into HUSTLE_CARDS / LINKEDIN_CARDS, top of deck = index 0.
+   *  jail-free cards are removed while held and pushed back when used. */
+  decks: { hustle: number[]; linkedin: number[] };
+  housesRemaining: number;
+  hotelsRemaining: number;
+  debt: DebtState | null;
+  /** deterministic RNG state (mulberry32), advanced on every random draw */
+  rngSeed: number;
+  turn: number;
+  log: GameEvent[]; // capped at MAX_LOG_EVENTS, newest last
+  nextEventId: number;
+  winnerId: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Player actions (client -> engine, via server)                       */
+/* ------------------------------------------------------------------ */
+
+export type PlayerAction =
+  | { type: "roll" }
+  | { type: "buy" }
+  | { type: "decline-buy" } // startet Auktion
+  | { type: "auction-bid"; amount: number } // absolute bid, >= highest + MIN_BID_INCREMENT, <= cash
+  | { type: "auction-pass" }
+  | { type: "end-turn" }
+  | { type: "build-house"; tileId: number }
+  | { type: "sell-house"; tileId: number }
+  | { type: "mortgage"; tileId: number }
+  | { type: "unmortgage"; tileId: number }
+  | { type: "jail-pay" } // 50k Kaution
+  | { type: "jail-card" } // Strafverteidiger-Joker einsetzen
+  | { type: "jail-roll" } // Pasch-Versuch
+  | { type: "trade-propose"; offer: Omit<TradeOffer, "id"> }
+  | { type: "trade-respond"; tradeId: string; accept: boolean }
+  | { type: "trade-cancel"; tradeId: string }
+  | { type: "bankrupt" }; // Insolvenz anmelden (nur in awaiting-debt)
+
+export type PlayerActionType = PlayerAction["type"];
+
+/* ------------------------------------------------------------------ */
+/* Lobby / Room (outside of GameState)                                 */
+/* ------------------------------------------------------------------ */
+
+export interface LobbyPlayer {
+  id: string;
+  name: string;
+  token: TokenId;
+  connected: boolean;
+}
+
+export interface RoomSnapshot {
+  roomId: string;
+  hostId: string;
+  lobby: LobbyPlayer[];
+  /** null while still in lobby */
+  game: GameState | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Socket.IO contract                                                  */
+/* ------------------------------------------------------------------ */
+
+export interface CreateRoomPayload {
+  name: string;
+  token: TokenId;
+}
+
+export interface JoinRoomPayload {
+  roomId: string;
+  name: string;
+  token: TokenId;
+}
+
+export interface RejoinRoomPayload {
+  roomId: string;
+  playerId: string;
+}
+
+export type AckResponse<T> = { ok: true; data: T } | { ok: false; error: string };
+
+export interface ClientToServerEvents {
+  "room:create": (
+    payload: CreateRoomPayload,
+    ack: (res: AckResponse<{ roomId: string; playerId: string }>) => void
+  ) => void;
+  "room:join": (
+    payload: JoinRoomPayload,
+    ack: (res: AckResponse<{ roomId: string; playerId: string }>) => void
+  ) => void;
+  "room:rejoin": (
+    payload: RejoinRoomPayload,
+    ack: (res: AckResponse<{ roomId: string; playerId: string }>) => void
+  ) => void;
+  "room:leave": () => void;
+  "game:start": (ack: (res: AckResponse<null>) => void) => void;
+  "game:action": (
+    action: PlayerAction,
+    ack: (res: AckResponse<null>) => void
+  ) => void;
+}
+
+export interface ServerToClientEvents {
+  /** full snapshot after every change — server is authoritative */
+  "room:state": (snapshot: RoomSnapshot) => void;
+  /** incremental events for animations/log (also contained in state.log) */
+  "game:events": (events: GameEvent[]) => void;
+  "room:closed": (reason: string) => void;
+  "error:msg": (message: string) => void;
+}
+
+/* ------------------------------------------------------------------ */
+/* UI contract                                                         */
+/* ------------------------------------------------------------------ */
+
+/** Standard props for all game view components. */
+export interface GameViewProps {
+  state: GameState;
+  meId: string;
+  send: (action: PlayerAction) => void;
+}
+
+/** What the useGame() hook returns (implemented in src/lib/useGame.ts). */
+export interface GameClient {
+  connected: boolean;
+  roomId: string | null;
+  playerId: string | null;
+  snapshot: RoomSnapshot | null;
+  /** transient error message from last rejected action (auto-clears) */
+  lastError: string | null;
+  createRoom(name: string, token: TokenId): Promise<{ roomId: string }>;
+  joinRoom(roomId: string, name: string, token: TokenId): Promise<void>;
+  startGame(): void;
+  send(action: PlayerAction): void;
+  leave(): void;
+}
+
+/* ------------------------------------------------------------------ */
+/* Building labels (Funding-Runden statt Häuser)                       */
+/* ------------------------------------------------------------------ */
+
+export const BUILDING_LABELS = [
+  "Unbebaut",
+  "Seed-Office",
+  "Series-A-Office",
+  "Series-B-Loft",
+  "Series-C-Campus",
+  "UNICORN-HQ",
+] as const;
+
+export const STATION_RENTS = [25, 50, 100, 200] as const;
+export const UTILITY_MULTIPLIERS = [4, 10] as const;
