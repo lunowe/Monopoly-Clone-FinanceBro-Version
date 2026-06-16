@@ -28,6 +28,10 @@ function classify(event: GameEvent, state: GameState, meId: string): Moment | nu
       return event.playerId === meId
         ? { id: event.id, kind: "in", label: "💶 Gehaltseingang!", amount }
         : null;
+    case "free-parking":
+      return event.playerId === meId
+        ? { id: event.id, kind: "in", label: "🏖️ Sylt-Jackpot!", amount }
+        : null;
     case "rent": {
       if (event.playerId === meId) {
         return { id: event.id, kind: "out", label: "💸 Miete fällig", amount };

@@ -35,6 +35,7 @@ const EVENT_EMOJI: Record<GameEventType, string> = {
   bankrupt: "💀",
   turn: "▶️",
   win: "🦄",
+  "free-parking": "🏖️",
   info: "ℹ️",
 };
 
@@ -50,7 +51,7 @@ const MONEY_OUT = new Set<GameEventType>([
   "jail",
 ]);
 /** Event-Typen, bei denen Geld reinkommt. */
-const MONEY_IN = new Set<GameEventType>(["salary", "sell", "mortgage"]);
+const MONEY_IN = new Set<GameEventType>(["salary", "sell", "mortgage", "free-parking"]);
 
 function AmountBadge({ event }: { event: GameEvent }) {
   if (event.amount === undefined) return null;

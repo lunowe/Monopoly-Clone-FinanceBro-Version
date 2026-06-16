@@ -22,9 +22,9 @@ import {
   netWorth,
   ownsFullGroup,
 } from "./engine";
-import type { GameEvent, GameState, PlayerAction, TokenId } from "./types";
-import { MAX_LOG_EVENTS } from "./types";
-import { unmortgageCost } from "./board";
+import type { GameEvent, GameState, HouseRules, PlayerAction, TokenId } from "./types";
+import { JAIL_FINE, MAX_LOG_EVENTS, isOwnable } from "./types";
+import { getTile, unmortgageCost } from "./board";
 import { HUSTLE_CARDS, LINKEDIN_CARDS } from "./cards";
 
 /* ------------------------------------------------------------------ */
@@ -33,7 +33,7 @@ import { HUSTLE_CARDS, LINKEDIN_CARDS } from "./cards";
 
 const TOKEN_POOL: TokenId[] = ["weste", "porsche", "rolex", "shaker", "scooter", "bitcoin"];
 
-function makeGame(n = 3, seed = 42): GameState {
+function makeGame(n = 3, seed = 42, houseRules?: HouseRules): GameState {
   return createGame(
     "TEST",
     Array.from({ length: n }, (_, i) => ({
@@ -41,7 +41,8 @@ function makeGame(n = 3, seed = 42): GameState {
       name: `Bro${i + 1}`,
       token: TOKEN_POOL[i],
     })),
-    seed
+    seed,
+    houseRules
   );
 }
 
@@ -135,6 +136,24 @@ describe("createGame", () => {
     expect(getOwnership(s, 0)).toBeNull(); // GO ist nicht kaufbar
   });
 
+  it("nutzt das konfigurierte Startkapital aus den Hausregeln", () => {
+    const s = makeGame(3, 7, { mayDecline: false, startCash: 2500 });
+    for (const p of s.players) expect(p.cash).toBe(2500);
+    expect(s.houseRules.startCash).toBe(2500);
+    expect(s.log[0].text).toContain("2.500"); // Opening Bell zeigt den echten Betrag
+  });
+
+  it("begrenzt & rundet ein ungültiges Startkapital, undefined => Standard", () => {
+    // Default (kein startCash) => START_CASH
+    expect(makeGame(2, 1).players[0].cash).toBe(1500);
+    // über dem Maximum => geklemmt
+    expect(makeGame(2, 1, { mayDecline: false, startCash: 999999 }).players[0].cash).toBe(5000);
+    // unter dem Minimum => geklemmt
+    expect(makeGame(2, 1, { mayDecline: false, startCash: 1 }).players[0].cash).toBe(500);
+    // auf die Schrittweite gerundet
+    expect(makeGame(2, 1, { mayDecline: false, startCash: 1733 }).players[0].cash).toBe(1700);
+  });
+
   it("mischt beide Decks deterministisch und vollständig", () => {
     const a = makeGame(3, 99);
     const b = makeGame(3, 99);
@@ -174,14 +193,16 @@ describe("Bewegung & GO", () => {
     expect(r.events.some((e) => e.type === "salary")).toBe(true);
   });
 
-  it("zahlt Gehalt genau einmal beim exakten Landen auf GO", () => {
+  it("Punktlandung auf GO: doppeltes Gehalt, aber genau ein Event", () => {
     const s = makeGame();
     pl(s, "p1").position = 35;
     s.rngSeed = seedSum(5);
     const r = act(s, "p1", { type: "roll" });
     expect(pl(r.state, "p1").position).toBe(0);
-    expect(pl(r.state, "p1").cash).toBe(1700);
-    expect(r.events.filter((e) => e.type === "salary")).toHaveLength(1);
+    expect(pl(r.state, "p1").cash).toBe(1900); // 1500 + 2×200
+    const salaries = r.events.filter((e) => e.type === "salary");
+    expect(salaries).toHaveLength(1);
+    expect(salaries[0].amount).toBe(400);
     expect(r.state.phase).toBe("awaiting-end");
   });
 
@@ -269,6 +290,17 @@ describe("Miete", () => {
 
     expect(computeRent(makeGame(), 6, 7)).toBe(0);
   });
+
+  it("Besitzer in U-Haft kassiert keine Miete (Hausregel)", () => {
+    const s = makeGame();
+    setOwner(s, 6, "p2");
+    pl(s, "p2").inJail = true;
+    const r = landOn(s, 6);
+    expect(pl(r.state, "p1").cash).toBe(1500);
+    expect(pl(r.state, "p2").cash).toBe(1500);
+    expect(r.events.some((e) => e.type === "rent")).toBe(false);
+    expect(r.state.phase).toBe("awaiting-end");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -286,7 +318,7 @@ describe("Kaufen", () => {
     expect(r.events.some((e) => e.type === "buy")).toBe(true);
   });
 
-  it("startet sofort eine Auktion, wenn der Cash nicht reicht", () => {
+  it("Standard (ohne Hausregel): zu wenig Cash → sofort Zwangsauktion", () => {
     const s = makeGame();
     pl(s, "p1").cash = 90;
     const r = landOn(s, 6);
@@ -296,11 +328,52 @@ describe("Kaufen", () => {
     expect(r.state.auction!.turnId).toBe("p2");
   });
 
+  it("Standard (ohne Hausregel): pass-buy/ablehnen ist nicht erlaubt", () => {
+    const s = landOn(makeGame(), 6).state;
+    expect(s.phase).toBe("awaiting-buy");
+    expect(() => act(s, "p1", { type: "pass-buy" })).toThrow(/nicht erlaubt/i);
+  });
+
   it("wirft GameError bei Aktionen außerhalb des eigenen Zugs / falscher Phase", () => {
     const s = makeGame();
     expect(() => act(s, "p2", { type: "roll" })).toThrow(/nicht dein Zug/i);
     expect(() => act(s, "p1", { type: "end-turn" })).toThrow(GameError);
     expect(() => act(s, "p1", { type: "buy" })).toThrow(GameError);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Hausregel: Freie Kaufentscheidung                                   */
+/* ------------------------------------------------------------------ */
+
+describe("Hausregel: Freie Kaufentscheidung", () => {
+  const houseGame = () => makeGame(3, 42, { mayDecline: true });
+
+  it("pass-buy lehnt ab: Feld bleibt bei der Bank, Phase awaiting-end, keine Auktion", () => {
+    const s = landOn(houseGame(), 6).state;
+    expect(s.phase).toBe("awaiting-buy");
+    const r = act(s, "p1", { type: "pass-buy" });
+    expect(getOwnership(r.state, 6)!.ownerId).toBeNull();
+    expect(r.state.auction).toBeNull();
+    expect(r.state.phase).toBe("awaiting-end");
+  });
+
+  it("auch ohne ausreichend Cash bleibt die Wahl (Direktkauf gesperrt, Auktion/Ablehnen möglich)", () => {
+    const s = houseGame();
+    pl(s, "p1").cash = 90;
+    const r = landOn(s, 6);
+    // Keine automatische Zwangsauktion — der Landende entscheidet.
+    expect(r.state.phase).toBe("awaiting-buy");
+    expect(() => act(r.state, "p1", { type: "buy" })).toThrow(/Cash/);
+    // Ablehnen bleibt möglich:
+    const passed = act(r.state, "p1", { type: "pass-buy" });
+    expect(passed.state.phase).toBe("awaiting-end");
+    expect(getOwnership(passed.state, 6)!.ownerId).toBeNull();
+    // ... und Auktion ebenso:
+    const auction = act(r.state, "p1", { type: "decline-buy" });
+    expect(auction.state.phase).toBe("auction");
+    expect(auction.state.auction!.tileId).toBe(6);
+    expect(auction.state.auction!.activeIds).toEqual(["p2", "p3", "p1"]);
   });
 });
 
@@ -478,7 +551,7 @@ describe("U-Haft-Ausgänge", () => {
     const r = act(s, "p1", { type: "jail-roll" });
     expect(pl(r.state, "p1").inJail).toBe(false);
     expect(pl(r.state, "p1").position).toBe(20);
-    expect(pl(r.state, "p1").cash).toBe(1450);
+    expect(pl(r.state, "p1").cash).toBe(1450); // Standard: Kaution an die Bank, Frei Parken neutral
     expect(r.state.phase).toBe("awaiting-end");
   });
 
@@ -662,10 +735,10 @@ describe("Karten", () => {
     expect(pl(r.state, "p1").cash).toBe(1400);
   });
 
-  it("move-to: vor bis GEHALTSEINGANG inkl. 200k", () => {
+  it("move-to: vor bis GEHALTSEINGANG inkl. doppeltem Gehalt (Punktlandung)", () => {
     const r = draw(makeGame(), "h-merz-jet");
     expect(pl(r.state, "p1").position).toBe(0);
-    expect(pl(r.state, "p1").cash).toBe(1700);
+    expect(pl(r.state, "p1").cash).toBe(1900); // 1500 + 2×200 (exakt auf GO)
     expect(r.state.phase).toBe("awaiting-end");
   });
 
@@ -732,6 +805,18 @@ describe("Karten", () => {
     expect(pl(r.state, "p1").position).toBe(15);
     expect(pl(r.state, "p1").cash).toBe(1400);
     expect(pl(r.state, "p2").cash).toBe(1600);
+  });
+
+  it("nearest station: Besitzer in U-Haft → keine Sondermiete", () => {
+    const s = makeGame();
+    setOwner(s, 15, "p2");
+    setOwner(s, 25, "p2");
+    pl(s, "p2").inJail = true;
+    const r = draw(s, "h-nearest-station"); // von 7 → 15, aber Besitzer sitzt
+    expect(pl(r.state, "p1").position).toBe(15);
+    expect(pl(r.state, "p1").cash).toBe(1500);
+    expect(pl(r.state, "p2").cash).toBe(1500);
+    expect(r.events.some((e) => e.type === "rent")).toBe(false);
   });
 
   it("nearest utility: frisch würfeln, Summe ×10", () => {
@@ -978,8 +1063,12 @@ describe("Zugfolge & Meta", () => {
           const p = cur(state);
           return act(state, p.id, { type: p.inJail ? "jail-roll" : "roll" }).state;
         }
-        case "awaiting-buy":
-          return act(state, state.currentPlayerId, { type: "buy" }).state;
+        case "awaiting-buy": {
+          const p = cur(state);
+          const tile = getTile(p.position);
+          const canBuy = isOwnable(tile) && p.cash >= tile.price;
+          return act(state, p.id, canBuy ? { type: "buy" } : { type: "decline-buy" }).state;
+        }
         case "awaiting-end":
           return act(state, state.currentPlayerId, { type: "end-turn" }).state;
         case "auction":
@@ -1021,5 +1110,103 @@ describe("Zugfolge & Meta", () => {
     expect(r.state.log.length).toBeLessThanOrEqual(MAX_LOG_EVENTS);
     expect(r.state.log[r.state.log.length - 1]).toEqual(r.events[r.events.length - 1]);
     expect(r.state.log[0].text).not.toBe("alt-0"); // Älteste sind rausgerollt
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Hausregel: Sylt-Urlaub (Free-Parking-Topf)                          */
+/* ------------------------------------------------------------------ */
+
+describe("Hausregel Sylt-Urlaub", () => {
+  /** Spiel mit aktiver Sylt-Jackpot-Regel (Default wäre aus). */
+  function ruleGame(n = 3, seed = 42): GameState {
+    const s = makeGame(n, seed);
+    s.houseRules.freeParkingJackpot = true;
+    return s;
+  }
+
+  /** Legt die Karte oben aufs Hustle-Deck und landet mit p1 auf Feld 7. */
+  function drawCard(s: GameState, cardId: string) {
+    s.decks.hustle = [hi(cardId)];
+    return landOn(s, 7);
+  }
+
+  it("Steuer fließt in den Topf statt zur Bank", () => {
+    const r = landOn(ruleGame(), 4); // STEUERNACHZAHLUNG 200
+    expect(pl(r.state, "p1").cash).toBe(1300);
+    expect(r.state.syltPot).toBe(200);
+    expect(r.events.some((e) => e.type === "tax")).toBe(true);
+  });
+
+  it("Regel aus (Default): Steuer verschwindet bei der Bank, Topf bleibt leer", () => {
+    const r = landOn(makeGame(), 4);
+    expect(pl(r.state, "p1").cash).toBe(1300);
+    expect(r.state.syltPot).toBe(0);
+  });
+
+  it("Karten-Strafe fließt in den Topf", () => {
+    const r = drawCard(ruleGame(), "h-thelen-raus"); // money (−) 100
+    expect(pl(r.state, "p1").cash).toBe(1400);
+    expect(r.state.syltPot).toBe(100);
+  });
+
+  it("Sanierungskosten fließen in den Topf", () => {
+    const s = ruleGame();
+    setOwner(s, 6, "p1", { houses: 3 });
+    setOwner(s, 8, "p1", { houses: 5 });
+    setOwner(s, 9, "p1");
+    const r = drawCard(s, "h-sanierung"); // 3×25 + 1×100 = 175
+    expect(r.state.syltPot).toBe(175);
+  });
+
+  it("Kaution (jail-pay) fließt in den Topf", () => {
+    const s = ruleGame();
+    const p = pl(s, "p1");
+    p.inJail = true;
+    p.position = 10;
+    const r = act(s, "p1", { type: "jail-pay" });
+    expect(r.state.syltPot).toBe(JAIL_FINE);
+    expect(pl(r.state, "p1").cash).toBe(1500 - JAIL_FINE);
+  });
+
+  it("Wer auf Sylt landet, kassiert den ganzen Topf — danach ist er leer", () => {
+    const s = ruleGame();
+    s.syltPot = 250;
+    const r = landOn(s, 20); // SYLT-URLAUB
+    expect(pl(r.state, "p1").cash).toBe(1750);
+    expect(r.state.syltPot).toBe(0);
+    const ev = r.events.find((e) => e.type === "free-parking");
+    expect(ev?.amount).toBe(250);
+  });
+
+  it("Leerer Topf: Landen auf Sylt zahlt nichts aus", () => {
+    const r = landOn(ruleGame(), 20);
+    expect(pl(r.state, "p1").cash).toBe(1500);
+    expect(r.state.syltPot).toBe(0);
+    expect(r.events.some((e) => e.type === "free-parking")).toBe(false);
+  });
+
+  it("Auktions-Kaufpreis geht an die Bank, NICHT in den Topf", () => {
+    const s = ruleGame(2);
+    let r = landOn(s, 1); // Dropshipping GmbH (60), unbesessen → kaufbar
+    expect(r.state.phase).toBe("awaiting-buy");
+    r = act(r.state, "p1", { type: "decline-buy" }); // → Auktion
+    r = act(r.state, "p2", { type: "auction-bid", amount: 60 });
+    r = act(r.state, "p1", { type: "auction-pass" }); // p2 gewinnt für 60
+    expect(getOwnership(r.state, 1)?.ownerId).toBe("p2");
+    expect(r.state.syltPot).toBe(0);
+  });
+
+  it("Geparkte Bank-Schuld füllt den Topf erst beim Tilgen", () => {
+    const s = ruleGame();
+    setOwner(s, 39, "p1"); // EZB-Tower (400) zum Beleihen
+    pl(s, "p1").cash = 100;
+    let r = landOn(s, 4); // Steuer 200 > 100 → Schuld bei der Bank
+    expect(r.state.debt).toMatchObject({ creditorId: null, amount: 200, toPot: true });
+    expect(r.state.syltPot).toBe(0); // noch nicht gezahlt
+    r = act(r.state, "p1", { type: "mortgage", tileId: 39 }); // +200 → Schuld settelt
+    expect(r.state.debt).toBeNull();
+    expect(r.state.syltPot).toBe(200);
+    expect(pl(r.state, "p1").cash).toBe(100); // 100 + 200 − 200
   });
 });

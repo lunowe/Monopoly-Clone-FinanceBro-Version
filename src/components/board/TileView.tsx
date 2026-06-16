@@ -1,7 +1,12 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { GO_SALARY, type Tile, type TileOwnership } from "@/lib/types";
+import {
+  FREE_PARKING_POSITION,
+  GO_SALARY,
+  type Tile,
+  type TileOwnership,
+} from "@/lib/types";
 import { GROUPS } from "@/lib/board";
 import { formatMoney } from "@/lib/format";
 import { edgeOf, isCorner, tileToGrid, type Edge } from "./geometry";
@@ -13,6 +18,8 @@ interface TileViewProps {
   ownerColor: string | null;
   /** Steht der aktuelle Spieler hier? -> Pulse-Highlight */
   highlight: boolean;
+  /** Sylt-Topf (Hausregel) — nur für das Free-Parking-Eckfeld gesetzt. */
+  pot?: number;
   onClick: () => void;
 }
 
@@ -71,6 +78,7 @@ export function TileView({
   ownerEmoji,
   ownerColor,
   highlight,
+  pot,
   onClick,
 }: TileViewProps) {
   const { row, col } = tileToGrid(tile.id);
@@ -114,6 +122,15 @@ export function TileView({
           {tile.id === 0 && (
             <span className="money font-bold text-gold" style={{ fontSize: "1.05cqw" }}>
               +{formatMoney(GO_SALARY)}
+            </span>
+          )}
+          {tile.id === FREE_PARKING_POSITION && pot !== undefined && pot > 0 && (
+            <span
+              className="money font-bold text-bull animate-pulse-bull"
+              style={{ fontSize: "1.05cqw" }}
+              title="Sylt-Topf: Steuern, Strafen & Kautionen. Wer hier landet, kassiert."
+            >
+              💰 {formatMoney(pot)}
             </span>
           )}
         </span>

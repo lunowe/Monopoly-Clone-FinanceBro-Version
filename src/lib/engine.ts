@@ -12,7 +12,6 @@ import {
   BOARD_SIZE,
   GO_POSITION,
   JAIL_POSITION,
-  START_CASH,
   GO_SALARY,
   JAIL_FINE,
   MAX_JAIL_TURNS,
@@ -25,6 +24,8 @@ import {
   BUILDING_LABELS,
   STATION_RENTS,
   UTILITY_MULTIPLIERS,
+  DEFAULT_HOUSE_RULES,
+  clampStartCash,
   isOwnable,
 } from "./types";
 import type {
@@ -36,6 +37,7 @@ import type {
   GameEvent,
   GamePhase,
   GameState,
+  HouseRules,
   PlayerAction,
   PlayerState,
   Tile,
@@ -151,7 +153,8 @@ function requireCurrent(state: GameState, playerId: string): void {
 export function createGame(
   roomId: string,
   players: { id: string; name: string; token: TokenId }[],
-  seed: number
+  seed: number,
+  houseRules: HouseRules = DEFAULT_HOUSE_RULES
 ): GameState {
   if (players.length < MIN_PLAYERS || players.length > MAX_PLAYERS) {
     throw new GameError(`HUSTLEPOLY läuft mit ${MIN_PLAYERS} bis ${MAX_PLAYERS} Spielern.`);
@@ -160,6 +163,9 @@ export function createGame(
     throw new GameError("Doppelte Spieler-IDs — nice try.");
   }
 
+  // Startkapital aus den Hausregeln normalisieren (Default = START_CASH).
+  const startCash = clampStartCash(houseRules.startCash);
+
   const state: EngineState = {
     roomId,
     phase: "awaiting-roll",
@@ -167,7 +173,7 @@ export function createGame(
       id: p.id,
       name: p.name,
       token: p.token,
-      cash: START_CASH,
+      cash: startCash,
       position: GO_POSITION,
       inJail: false,
       jailTurns: 0,
@@ -190,6 +196,8 @@ export function createGame(
     housesRemaining: TOTAL_HOUSES,
     hotelsRemaining: TOTAL_HOTELS,
     debt: null,
+    syltPot: 0,
+    houseRules: { ...houseRules, startCash },
     rngSeed: seed | 0,
     turn: 1,
     log: [],
@@ -204,7 +212,7 @@ export function createGame(
   const events: GameEvent[] = [];
   emit(state, events, {
     type: "info",
-    text: `🔔 Opening Bell! ${formatMoney(START_CASH)} Pre-Seed für alle — LFG.`,
+    text: `🔔 Opening Bell! ${formatMoney(startCash)} Pre-Seed für alle — LFG.`,
   });
   emit(state, events, {
     type: "turn",
@@ -411,15 +419,17 @@ function chargePlayer(
   debtor: PlayerState,
   creditorId: string | null,
   amount: number,
-  reason: string
+  reason: string,
+  toPot = false
 ): boolean {
   if (amount <= 0) return true;
   if (debtor.cash >= amount) {
     debtor.cash -= amount;
     if (creditorId) mustPlayer(clone, creditorId).cash += amount;
+    else if (toPot && clone.houseRules.freeParkingJackpot) clone.syltPot += amount; // sonst: an die Bank
     return true;
   }
-  const debtRecord: DebtState = { debtorId: debtor.id, creditorId, amount, reason };
+  const debtRecord: DebtState = { debtorId: debtor.id, creditorId, amount, reason, toPot };
   emit(clone, events, {
     type: "debt",
     playerId: debtor.id,
@@ -448,15 +458,19 @@ function processDebts(clone: EngineState, events: GameEvent[]): void {
         clone.phase = "awaiting-debt";
         return;
       }
-      const { creditorId, amount } = clone.debt;
+      const { creditorId, amount, toPot } = clone.debt;
+      const intoPot = toPot && clone.houseRules.freeParkingJackpot;
       debtor.cash -= amount;
       const creditor = creditorId ? mustPlayer(clone, creditorId) : null;
       if (creditor) creditor.cash += amount;
+      else if (intoPot) clone.syltPot += amount; // sonst: an die Bank
       emit(clone, events, {
         type: "debt",
         playerId: debtor.id,
         amount,
-        text: `✅ ${debtor.name} zahlt ${formatMoney(amount)} ${creditor ? `an ${creditor.name}` : "an die Bank"} — wieder liquide.`,
+        text: `✅ ${debtor.name} zahlt ${formatMoney(amount)} ${
+          creditor ? `an ${creditor.name}` : intoPot ? "in die Sylt-Kasse 🏖️" : "an die Bank"
+        } — wieder liquide.`,
       });
       clone.debt = null;
       clone.phase = "awaiting-end";
@@ -472,13 +486,22 @@ function processDebts(clone: EngineState, events: GameEvent[]): void {
 /* Movement                                                            */
 /* ------------------------------------------------------------------ */
 
-function grantSalary(clone: EngineState, events: GameEvent[], player: PlayerState): void {
-  player.cash += GO_SALARY;
+function grantSalary(
+  clone: EngineState,
+  events: GameEvent[],
+  player: PlayerState,
+  multiplier = 1
+): void {
+  const amount = GO_SALARY * multiplier;
+  player.cash += amount;
+  const doubled = multiplier > 1;
   emit(clone, events, {
     type: "salary",
     playerId: player.id,
-    amount: GO_SALARY,
-    text: `💶 Cha-Ching! ${player.name} kassiert ${formatMoney(GO_SALARY)} Gehalt.`,
+    amount,
+    text: doubled
+      ? `💶💶 Punktlandung auf GO! ${player.name} sackt doppeltes Gehalt ein: ${formatMoney(amount)}.`
+      : `💶 Cha-Ching! ${player.name} kassiert ${formatMoney(amount)} Gehalt.`,
   });
 }
 
@@ -492,10 +515,15 @@ function emitMove(clone: EngineState, events: GameEvent[], player: PlayerState):
   });
 }
 
-/** Würfel-Bewegung vorwärts; GO-Gehalt beim Passieren ODER exakten Landen. */
+/** Würfel-Bewegung vorwärts; GO-Gehalt beim Passieren, doppeltes Gehalt beim exakten Landen auf GO. */
 function moveBy(clone: EngineState, events: GameEvent[], player: PlayerState, steps: number): void {
-  if (player.position + steps >= BOARD_SIZE) grantSalary(clone, events, player);
-  player.position = (player.position + steps) % BOARD_SIZE;
+  const dest = (player.position + steps) % BOARD_SIZE;
+  if (dest === GO_POSITION) {
+    grantSalary(clone, events, player, 2); // Punktlandung auf GO → doppeltes Gehalt
+  } else if (player.position + steps >= BOARD_SIZE) {
+    grantSalary(clone, events, player); // GO nur passiert
+  }
+  player.position = dest;
   emitMove(clone, events, player);
 }
 
@@ -507,8 +535,12 @@ function teleportForward(
   dest: number,
   collectGo: boolean
 ): void {
-  if (collectGo && (dest < player.position || dest === GO_POSITION)) {
-    grantSalary(clone, events, player);
+  if (collectGo) {
+    if (dest === GO_POSITION) {
+      grantSalary(clone, events, player, 2); // Punktlandung auf GO → doppeltes Gehalt
+    } else if (dest < player.position) {
+      grantSalary(clone, events, player); // GO nur passiert
+    }
   }
   player.position = dest;
   emitMove(clone, events, player);
@@ -527,6 +559,58 @@ function sendToJail(clone: EngineState, events: GameEvent[], player: PlayerState
 /* Tile resolution                                                     */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Ein Spieler steht auf einer freien, kaufbaren Immobilie.
+ *
+ * Hausregel "Freie Kaufentscheidung" (mayDecline): Der Landende entscheidet
+ * immer selbst — kaufen, ablehnen oder Auktion — auch wenn das Cash nicht für
+ * den Direktkauf reicht.
+ *
+ * Standard (mayDecline aus): nur kaufen oder Auktion; wer den Direktkauf nicht
+ * bezahlen kann, landet sofort in der Zwangsauktion.
+ */
+function offerUnownedProperty(
+  clone: EngineState,
+  events: GameEvent[],
+  player: PlayerState,
+  tileId: number
+): void {
+  const tile = getTile(tileId);
+  if (!isOwnable(tile)) return; // defensive, kann nicht passieren
+  const canAfford = player.cash >= tile.price;
+
+  if (clone.houseRules.mayDecline) {
+    clone.phase = "awaiting-buy";
+    emit(clone, events, {
+      type: "info",
+      playerId: player.id,
+      tileId,
+      text: canAfford
+        ? `💡 ${tile.name} ist zu haben — ${formatMoney(tile.price)}. Kaufen, ablehnen oder Auktion?`
+        : `💡 ${tile.name} ist zu haben — ${formatMoney(tile.price)}. Cash reicht nicht für den Direktkauf: ablehnen oder Auktion.`,
+    });
+    return;
+  }
+
+  if (canAfford) {
+    clone.phase = "awaiting-buy";
+    emit(clone, events, {
+      type: "info",
+      playerId: player.id,
+      tileId,
+      text: `💡 ${tile.name} ist zu haben — ${formatMoney(tile.price)}. Kaufen oder Auktion?`,
+    });
+  } else {
+    emit(clone, events, {
+      type: "info",
+      playerId: player.id,
+      tileId,
+      text: `🫥 ${player.name} kann sich ${tile.name} nicht leisten — ab in die Auktion.`,
+    });
+    startAuction(clone, events, tileId);
+  }
+}
+
 function resolveTile(clone: EngineState, events: GameEvent[], player: PlayerState, diceSum: number): void {
   clone.phase = "awaiting-end"; // Default; Branches überschreiben bei Bedarf.
   const tile = getTile(player.position);
@@ -534,34 +618,28 @@ function resolveTile(clone: EngineState, events: GameEvent[], player: PlayerStat
   if (isOwnable(tile)) {
     const own = clone.properties[tile.id];
     if (!own.ownerId) {
-      if (player.cash >= tile.price) {
-        clone.phase = "awaiting-buy";
-        emit(clone, events, {
-          type: "info",
-          playerId: player.id,
-          tileId: tile.id,
-          text: `💡 ${tile.name} ist zu haben — ${formatMoney(tile.price)}. Kaufen oder Auktion?`,
-        });
-      } else {
-        emit(clone, events, {
-          type: "info",
-          playerId: player.id,
-          tileId: tile.id,
-          text: `🫥 ${player.name} kann sich ${tile.name} nicht leisten — ab in die Auktion.`,
-        });
-        startAuction(clone, events, tile.id);
-      }
+      offerUnownedProperty(clone, events, player, tile.id);
     } else if (own.ownerId !== player.id && !own.mortgaged) {
       const owner = mustPlayer(clone, own.ownerId);
-      const rent = computeRent(clone, tile.id, diceSum);
-      if (rent > 0 && chargePlayer(clone, events, player, owner.id, rent, `Miete für ${tile.name}`)) {
+      if (owner.inJail) {
+        // Wer in U-Haft sitzt, kassiert keine Miete (Hausregel).
         emit(clone, events, {
-          type: "rent",
+          type: "info",
           playerId: player.id,
           tileId: tile.id,
-          amount: rent,
-          text: `🏠 ${player.name} überweist ${formatMoney(rent)} Miete an ${owner.name}. Passive income, Baby.`,
+          text: `🚔 ${owner.name} sitzt in U-Haft — kein Mieteinzug. ${player.name} wohnt gratis.`,
         });
+      } else {
+        const rent = computeRent(clone, tile.id, diceSum);
+        if (rent > 0 && chargePlayer(clone, events, player, owner.id, rent, `Miete für ${tile.name}`)) {
+          emit(clone, events, {
+            type: "rent",
+            playerId: player.id,
+            tileId: tile.id,
+            amount: rent,
+            text: `🏠 ${player.name} überweist ${formatMoney(rent)} Miete an ${owner.name}. Passive income, Baby.`,
+          });
+        }
       }
     }
     return;
@@ -569,13 +647,15 @@ function resolveTile(clone: EngineState, events: GameEvent[], player: PlayerStat
 
   switch (tile.type) {
     case "tax":
-      if (chargePlayer(clone, events, player, null, tile.amount, tile.name)) {
+      if (chargePlayer(clone, events, player, null, tile.amount, tile.name, true)) {
         emit(clone, events, {
           type: "tax",
           playerId: player.id,
           tileId: tile.id,
           amount: tile.amount,
-          text: `🧾 ${tile.name}: ${player.name} zahlt ${formatMoney(tile.amount)}. Das Finanzamt dankt.`,
+          text: clone.houseRules.freeParkingJackpot
+            ? `🧾 ${tile.name}: ${player.name} zahlt ${formatMoney(tile.amount)} — ab in die Sylt-Kasse. 🏖️`
+            : `🧾 ${tile.name}: ${player.name} zahlt ${formatMoney(tile.amount)}. Das Finanzamt dankt.`,
         });
       }
       break;
@@ -585,8 +665,23 @@ function resolveTile(clone: EngineState, events: GameEvent[], player: PlayerStat
     case "go-to-jail":
       sendToJail(clone, events, player, `🚔 Cum-Ex aufgeflogen! ${player.name} geht in U-Haft. Kein Gehalt, kein Mitleid.`);
       break;
+    case "free-parking":
+      // Hausregel: Wer auf Sylt landet, räumt den gesamten Topf ab.
+      if (clone.houseRules.freeParkingJackpot && clone.syltPot > 0) {
+        const winnings = clone.syltPot;
+        clone.syltPot = 0;
+        player.cash += winnings;
+        emit(clone, events, {
+          type: "free-parking",
+          playerId: player.id,
+          tileId: tile.id,
+          amount: winnings,
+          text: `🏖️ Sylt-Jackpot! ${player.name} räumt die Urlaubskasse ab: ${formatMoney(winnings)}. Champagner-Frühstück geht aufs Haus.`,
+        });
+      }
+      break;
     default:
-      // go / jail (nur zu Besuch) / free-parking: nichts (klassische Regeln).
+      // go / jail (nur zu Besuch): nichts (klassische Regeln).
       break;
   }
 }
@@ -676,7 +771,7 @@ function applyCardEffect(
   switch (effect.kind) {
     case "money":
       if (effect.amount >= 0) player.cash += effect.amount;
-      else chargePlayer(clone, events, player, null, -effect.amount, "Karten-Pech");
+      else chargePlayer(clone, events, player, null, -effect.amount, "Karten-Pech", true);
       break;
 
     case "move-to":
@@ -706,7 +801,7 @@ function applyCardEffect(
 
     case "repairs": {
       const bill = repairBill(clone, player.id, effect.perHouse, effect.perHotel);
-      if (bill > 0 && chargePlayer(clone, events, player, null, bill, "Sanierungskosten")) {
+      if (bill > 0 && chargePlayer(clone, events, player, null, bill, "Sanierungskosten", true)) {
         emit(clone, events, {
           type: "info",
           playerId: player.id,
@@ -749,19 +844,19 @@ function applyCardEffect(
       if (!isOwnable(tile)) break; // defensive, kann nicht passieren
       const own = clone.properties[dest];
       if (!own.ownerId) {
-        if (player.cash >= tile.price) {
-          clone.phase = "awaiting-buy";
+        offerUnownedProperty(clone, events, player, dest);
+      } else if (own.ownerId !== player.id && !own.mortgaged) {
+        const owner = mustPlayer(clone, own.ownerId);
+        if (owner.inJail) {
+          // Wer in U-Haft sitzt, kassiert keine (Sonder-)Miete (Hausregel).
           emit(clone, events, {
             type: "info",
             playerId: player.id,
             tileId: dest,
-            text: `💡 ${tile.name} ist zu haben — ${formatMoney(tile.price)}. Kaufen oder Auktion?`,
+            text: `🚔 ${owner.name} sitzt in U-Haft — keine Sondermiete. ${player.name} kommt gratis davon.`,
           });
-        } else {
-          startAuction(clone, events, dest);
+          break;
         }
-      } else if (own.ownerId !== player.id && !own.mortgaged) {
-        const owner = mustPlayer(clone, own.ownerId);
         let rent: number;
         if (effect.of === "station") {
           rent = computeRent(clone, dest, 0) * effect.rentMultiplier;
@@ -1094,6 +1189,24 @@ export function applyAction(
       break;
     }
 
+    /* ---------------------------- pass-buy ---------------------------- */
+    case "pass-buy": {
+      requireCurrent(clone, playerId);
+      if (clone.phase !== "awaiting-buy") throw new GameError("Gerade steht nichts zum Kauf.");
+      if (!clone.houseRules.mayDecline) {
+        throw new GameError("Ablehnen ist in dieser Runde nicht erlaubt — kaufen oder Auktion.");
+      }
+      const tile = getTile(player.position);
+      clone.phase = "awaiting-end";
+      emit(clone, events, {
+        type: "info",
+        playerId,
+        tileId: tile.id,
+        text: `🙅 ${player.name} lehnt ${tile.name} ab — bleibt bei der Bank.`,
+      });
+      break;
+    }
+
     /* --------------------------- decline-buy -------------------------- */
     case "decline-buy": {
       requireCurrent(clone, playerId);
@@ -1103,7 +1216,7 @@ export function applyAction(
         type: "info",
         playerId,
         tileId: tile.id,
-        text: `🙅 ${player.name} passt auf ${tile.name} — „nicht mein Thesis“.`,
+        text: `🔨 ${player.name} schickt ${tile.name} in die Auktion.`,
       });
       startAuction(clone, events, tile.id);
       break;
@@ -1272,13 +1385,16 @@ export function applyAction(
         throw new GameError(`Keine ${formatMoney(JAIL_FINE)} flüssig — verkauf was oder versuch den Pasch.`);
       }
       player.cash -= JAIL_FINE;
+      if (clone.houseRules.freeParkingJackpot) clone.syltPot += JAIL_FINE; // sonst: an die Bank
       player.inJail = false;
       player.jailTurns = 0;
       emit(clone, events, {
         type: "jail",
         playerId,
         amount: JAIL_FINE,
-        text: `💸 ${player.name} zahlt ${formatMoney(JAIL_FINE)} Kaution. Money talks, Bro.`,
+        text: clone.houseRules.freeParkingJackpot
+          ? `💸 ${player.name} zahlt ${formatMoney(JAIL_FINE)} Kaution — direkt in die Sylt-Kasse. Money talks, Bro.`
+          : `💸 ${player.name} zahlt ${formatMoney(JAIL_FINE)} Kaution. Money talks, Bro.`,
       });
       // Danach ganz normal würfeln (Phase bleibt awaiting-roll).
       break;
@@ -1344,7 +1460,7 @@ export function applyAction(
           // awaiting-buy vs. Auktion mit Cash, der schon verplant ist.
           // Reicht der Cash nicht, parkt chargePlayer die Schuld (Phase ist
           // noch awaiting-roll) und die Schulden-Maschine aktiviert sie später.
-          if (chargePlayer(clone, events, player, null, JAIL_FINE, "Kaution")) {
+          if (chargePlayer(clone, events, player, null, JAIL_FINE, "Kaution", true)) {
             emit(clone, events, {
               type: "jail",
               playerId,

@@ -87,7 +87,9 @@ export function netWorth(state, playerId): number   // cash + unmortgaged value/
   (utility: fresh dice roll for the rent). `money-from-each` may push other players into debt!
 - U-Haft: on your turn choose `jail-roll` (doubles → move out with that roll, no extra roll after),
   `jail-pay` (50k, then `roll` normally), `jail-card`. After 3rd failed `jail-roll` you MUST pay
-  50k and move with the 3rd roll (auto-resolve; may trigger debt). Rent is still collected in jail.
+  50k and move with the 3rd roll (auto-resolve; may trigger debt). An owner in jail (`inJail`)
+  collects NO rent (house rule) — neither on landing nor card-driven special rent; "just visiting"
+  (position 10, `inJail=false`) is unaffected.
 - Building: only with full group, even-build rule (max diff 1 across group), no building on/with
   mortgaged street in the group, supply limits 32 Offices / 12 Unicorn-HQs (hotel returns 4 houses
   to supply, requires 4 houses on the street + supply). Sell at half `houseCost` (hotel sells to

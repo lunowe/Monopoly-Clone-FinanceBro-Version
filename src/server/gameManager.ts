@@ -13,11 +13,13 @@ import type { Server, Socket } from "socket.io";
 import { applyAction, createGame, GameError } from "../lib/engine";
 import { TOKENS } from "../lib/tokens";
 import {
+  clampStartCash,
   MAX_PLAYERS,
   MIN_PLAYERS,
   type AckResponse,
   type ClientToServerEvents,
   type GameState,
+  type HouseRules,
   type LobbyPlayer,
   type RoomSnapshot,
   type ServerToClientEvents,
@@ -324,7 +326,7 @@ export function attachGameManager(io: IOServer): void {
     /* Game                                                              */
     /* ---------------------------------------------------------------- */
 
-    socket.on("game:start", (ack) => {
+    socket.on("game:start", (payload, ack) => {
       const sess = sessions.get(socket.id);
       const room = sess ? rooms.get(sess.roomId) : undefined;
       if (!sess || !room) {
@@ -360,12 +362,20 @@ export function attachGameManager(io: IOServer): void {
       }
       const seed = (Math.random() * 0x100000000) >>> 0;
 
+      // Hausregeln defensiv aus dem Client-Payload normalisieren.
+      const houseRules: HouseRules = {
+        mayDecline: Boolean(payload?.houseRules?.mayDecline),
+        startCash: clampStartCash(payload?.houseRules?.startCash),
+        freeParkingJackpot: Boolean(payload?.houseRules?.freeParkingJackpot),
+      };
+
       let game: GameState;
       try {
         game = createGame(
           room.id,
           order.map((p) => ({ id: p.id, name: p.name, token: p.token })),
-          seed
+          seed,
+          houseRules
         );
       } catch (err) {
         if (err instanceof GameError) {

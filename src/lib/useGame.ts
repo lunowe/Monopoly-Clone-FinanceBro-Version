@@ -12,6 +12,7 @@ import { io, type Socket } from "socket.io-client";
 
 import type {
   GameClient,
+  HouseRules,
   PlayerAction,
   RoomSnapshot,
   ServerToClientEvents,
@@ -250,15 +251,18 @@ export function useGame(initialRoomId?: string): GameClient {
     [setError, setIdentity]
   );
 
-  const startGame = useCallback((): void => {
-    void getSocket()
-      .timeout(ACK_TIMEOUT_MS)
-      .emitWithAck("game:start")
-      .then((res) => {
-        if (!res.ok) setError(res.error);
-      })
-      .catch(() => setError("Keine Antwort vom Server — Start nicht durchgegangen."));
-  }, [setError]);
+  const startGame = useCallback(
+    (houseRules: HouseRules): void => {
+      void getSocket()
+        .timeout(ACK_TIMEOUT_MS)
+        .emitWithAck("game:start", { houseRules })
+        .then((res) => {
+          if (!res.ok) setError(res.error);
+        })
+        .catch(() => setError("Keine Antwort vom Server — Start nicht durchgegangen."));
+    },
+    [setError]
+  );
 
   const send = useCallback(
     (action: PlayerAction): void => {

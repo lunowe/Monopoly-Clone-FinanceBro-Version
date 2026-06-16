@@ -11,7 +11,7 @@ import type {
   TradeSide,
 } from "@/lib/types";
 import { isOwnable } from "@/lib/types";
-import { BOARD, GROUPS, getStreetsOfGroup, getTile } from "@/lib/board";
+import { BOARD, GROUPS, getStreetsOfGroup, getTile, mortgageValue } from "@/lib/board";
 import { getToken } from "@/lib/tokens";
 import { formatMoney } from "@/lib/format";
 
@@ -52,6 +52,21 @@ const EMPTY_SIDE: SideDraft = { cash: 0, properties: [], jailCards: 0 };
 
 function sideIsEmpty(s: SideDraft | TradeSide): boolean {
   return s.cash === 0 && s.properties.length === 0 && s.jailCards === 0;
+}
+
+/**
+ * Geschätzter Marktwert einer Handelsseite: Cash + Properties (beliehen = halber
+ * Wert). Spiegelt die `netWorth`-Bewertung der Engine; Joker bleiben (wie dort)
+ * unbepreist. Handelbare Straßen sind unbebaut, daher keine Gebäude.
+ */
+function sideValue(state: GameState, side: SideDraft | TradeSide): number {
+  let total = side.cash;
+  for (const id of side.properties) {
+    const tile = getTile(id);
+    if (!isOwnable(tile)) continue;
+    total += state.properties[id]?.mortgaged ? mortgageValue(tile.price) : tile.price;
+  }
+  return total;
 }
 
 /* ------------------------------------------------------------------ */
@@ -105,6 +120,18 @@ function PropertyChip({
     >
       {body}
     </button>
+  );
+}
+
+/** Kompakter „Net Worth"-Badge für eine Handelsseite. */
+function ValueTag({ value }: { value: number }) {
+  return (
+    <span
+      className="money shrink-0 rounded-full border border-night-600 bg-night-900/70 px-2 py-0.5 text-[10px] font-semibold text-ice/75"
+      title="Geschätzter Wert dieser Seite (Cash + Properties, beliehen zum halben Wert)"
+    >
+      ≈ {formatMoney(value)}
+    </span>
   );
 }
 
@@ -187,9 +214,12 @@ function SideEditor({
 
   return (
     <div className="flex-1 rounded-xl border border-night-600/60 bg-night-800/50 p-3">
-      <p className="display text-xs font-bold uppercase tracking-wide text-ice/80">
-        {title}
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="display text-xs font-bold uppercase tracking-wide text-ice/80">
+          {title}
+        </p>
+        <ValueTag value={sideValue(state, draft)} />
+      </div>
 
       <label className="mt-2 block text-[11px] text-ice/60">
         Cash (max. <span className="money">{formatMoney(owner.cash)}</span>)
@@ -348,16 +378,18 @@ export function TradeDialog({ state, meId, send, open, onClose }: TradeDialogPro
         </p>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-bull/80">
-              {kind === "in" ? "Du bekommst" : "Du gibst"}
+            <p className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-bull/80">
+              <span>{kind === "in" ? "Du bekommst" : "Du gibst"}</span>
+              <ValueTag value={sideValue(state, trade.offer)} />
             </p>
             <div className="mt-1">
               <SideSummary state={state} side={trade.offer} />
             </div>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-bear/80">
-              {kind === "in" ? "Du gibst" : "Du willst"}
+            <p className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-bear/80">
+              <span>{kind === "in" ? "Du gibst" : "Du willst"}</span>
+              <ValueTag value={sideValue(state, trade.request)} />
             </p>
             <div className="mt-1">
               <SideSummary state={state} side={trade.request} />
@@ -504,6 +536,25 @@ export function TradeDialog({ state, meId, send, open, onClose }: TradeDialogPro
                       Erst die Counterparty, dann das Termsheet.
                     </p>
                   )}
+
+                  {partner &&
+                    (() => {
+                      const delta = sideValue(state, get) - sideValue(state, give);
+                      const fair = delta === 0;
+                      return (
+                        <div className="flex items-center justify-center gap-1.5 text-[11px]">
+                          <span className="text-ice/60">Bilanz für dich:</span>
+                          <span
+                            className={`money font-semibold ${
+                              fair ? "text-ice/70" : delta > 0 ? "text-bull" : "text-bear"
+                            }`}
+                          >
+                            {fair ? "±" : delta > 0 ? "+" : "−"}
+                            {formatMoney(Math.abs(delta))}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                   {partner && problems.length > 0 && (
                     <ul className="text-[11px] text-bear">

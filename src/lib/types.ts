@@ -17,7 +17,10 @@ export const JAIL_POSITION = 10;
 export const FREE_PARKING_POSITION = 20;
 export const GO_TO_JAIL_POSITION = 30;
 
-export const START_CASH = 1500; // "Pre-Seed von deinen Eltern"
+export const START_CASH = 1500; // "Pre-Seed von deinen Eltern" (Default)
+export const MIN_START_CASH = 500; // Bootstrap-Budget
+export const MAX_START_CASH = 5000; // Trust-Fund-Energie
+export const START_CASH_STEP = 100; // Schrittweite im Lobby-Regler
 export const GO_SALARY = 200; // Gehaltseingang
 export const JAIL_FINE = 50; // Kaution
 export const MAX_JAIL_TURNS = 3;
@@ -179,7 +182,7 @@ export interface TileOwnership {
 
 export type GamePhase =
   | "awaiting-roll" // current player must roll (or use jail actions)
-  | "awaiting-buy" // current player landed on unowned property: buy or decline
+  | "awaiting-buy" // current player landed on unowned property: buy, decline (pass) or auction
   | "auction" // property is being auctioned
   | "awaiting-debt" // a player owes more than they have: raise funds or go bankrupt
   | "awaiting-end" // current player may manage assets / trade, then end turn
@@ -215,6 +218,9 @@ export interface DebtState {
   creditorId: string | null;
   amount: number;
   reason: string;
+  /** Hausregel "Sylt-Urlaub": fließt (sobald getilgt) in den Topf statt zur
+   *  Bank zu verschwinden. Nur relevant, wenn creditorId === null. */
+  toPot?: boolean;
 }
 
 export type GameEventType =
@@ -243,6 +249,7 @@ export type GameEventType =
   | "bankrupt"
   | "turn"
   | "win"
+  | "free-parking" // Sylt-Topf kassiert (Hausregel)
   | "info";
 
 export interface GameEvent {
@@ -256,6 +263,58 @@ export interface GameEvent {
   card?: { deck: CardDeck; text: string; icon: string };
   /** present for type === "roll": [d1, d2] */
   dice?: [number, number];
+}
+
+/* ------------------------------------------------------------------ */
+/* House rules (beim Spielstart wählbar)                                */
+/* ------------------------------------------------------------------ */
+
+export interface HouseRules {
+  /**
+   * "Freie Kaufentscheidung": Wer auf eine freie Immobilie kommt, entscheidet
+   * immer selbst — kaufen, ablehnen (bleibt bei der Bank) oder versteigern;
+   * auch dann, wenn das Cash nicht für den Direktkauf reicht.
+   * Aus = Monopoly-Standard: nur kaufen oder Auktion, und bei zu wenig Cash
+   * wandert das Feld sofort in die Zwangsauktion.
+   */
+  mayDecline: boolean;
+  /**
+   * Startkapital pro Spieler in k€ ("Pre-Seed"), beim Spielstart vom Host
+   * festgelegt. Fehlt / ungültig = START_CASH (1500). Die Engine liest den Wert
+   * über clampStartCash() und begrenzt ihn auf [MIN_START_CASH, MAX_START_CASH].
+   * Optional, damit ältere Hausregel-Objekte ohne dieses Feld gültig bleiben.
+   */
+  startCash?: number;
+  /**
+   * "Sylt-Urlaub" (Frei Parken mit Jackpot): Steuern, Karten-Strafen,
+   * Sanierungskosten & Kautionen fließen nicht zur Bank, sondern in einen Topf
+   * (siehe GameState.syltPot). Wer auf SYLT-URLAUB (Feld 20) landet, kassiert
+   * den kompletten Topf. Aus = Monopoly-Standard: Frei Parken ist neutral und
+   * Strafen/Steuern verschwinden bei der Bank.
+   * Optional, damit ältere/teilweise Hausregel-Objekte gültig bleiben; fehlt =
+   * aus. Die Engine liest immer über truthy-Check.
+   */
+  freeParkingJackpot?: boolean;
+}
+
+/** Default = Monopoly-Standard (alle Hausregeln aus, Standard-Startkapital). */
+export const DEFAULT_HOUSE_RULES: HouseRules = {
+  mayDecline: false,
+  startCash: START_CASH,
+  freeParkingJackpot: false,
+};
+
+/**
+ * Normalisiert ein (potenziell vom Client kommendes) Startkapital: rundet auf
+ * die Schrittweite und begrenzt auf [MIN_START_CASH, MAX_START_CASH]. Ungültige
+ * Werte (undefined, NaN, …) fallen auf START_CASH zurück. Server, Engine und
+ * Lobby-UI nutzen denselben Helper, damit sie nie auseinanderlaufen.
+ */
+export function clampStartCash(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return START_CASH;
+  const stepped = Math.round(n / START_CASH_STEP) * START_CASH_STEP;
+  return Math.min(MAX_START_CASH, Math.max(MIN_START_CASH, stepped));
 }
 
 export interface GameState {
@@ -278,6 +337,11 @@ export interface GameState {
   housesRemaining: number;
   hotelsRemaining: number;
   debt: DebtState | null;
+  /** Hausregel "Sylt-Urlaub": Steuern, Strafen & Kautionen sammeln sich hier
+   *  statt zur Bank zu fließen; wer auf Feld 20 landet, kassiert den Topf (k€). */
+  syltPot: number;
+  /** beim Spielstart gewählte Hausregeln (server-autoritativ) */
+  houseRules: HouseRules;
   /** deterministic RNG state (mulberry32), advanced on every random draw */
   rngSeed: number;
   turn: number;
@@ -293,6 +357,7 @@ export interface GameState {
 export type PlayerAction =
   | { type: "roll" }
   | { type: "buy" }
+  | { type: "pass-buy" } // ablehnen: Grundstück bleibt bei der Bank, keine Auktion
   | { type: "decline-buy" } // startet Auktion
   | { type: "auction-bid"; amount: number } // absolute bid, >= highest + MIN_BID_INCREMENT, <= cash
   | { type: "auction-pass" }
@@ -350,6 +415,11 @@ export interface RejoinRoomPayload {
   playerId: string;
 }
 
+export interface StartGamePayload {
+  /** vom Host gewählte Hausregeln */
+  houseRules: HouseRules;
+}
+
 export type AckResponse<T> = { ok: true; data: T } | { ok: false; error: string };
 
 export interface ClientToServerEvents {
@@ -366,7 +436,10 @@ export interface ClientToServerEvents {
     ack: (res: AckResponse<{ roomId: string; playerId: string }>) => void
   ) => void;
   "room:leave": () => void;
-  "game:start": (ack: (res: AckResponse<null>) => void) => void;
+  "game:start": (
+    payload: StartGamePayload,
+    ack: (res: AckResponse<null>) => void
+  ) => void;
   "game:action": (
     action: PlayerAction,
     ack: (res: AckResponse<null>) => void
@@ -403,7 +476,7 @@ export interface GameClient {
   lastError: string | null;
   createRoom(name: string, token: TokenId): Promise<{ roomId: string }>;
   joinRoom(roomId: string, name: string, token: TokenId): Promise<void>;
-  startGame(): void;
+  startGame(houseRules: HouseRules): void;
   send(action: PlayerAction): void;
   leave(): void;
 }

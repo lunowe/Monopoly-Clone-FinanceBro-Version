@@ -93,6 +93,11 @@ export function Board({ state, meId }: GameViewProps) {
                     state.phase !== "game-over" &&
                     currentPlayer?.position === tile.id
                   }
+                  pot={
+                    tile.type === "free-parking" && state.houseRules.freeParkingJackpot
+                      ? state.syltPot
+                      : undefined
+                  }
                   onClick={() => setSelectedTile(tile.id)}
                 />
               );

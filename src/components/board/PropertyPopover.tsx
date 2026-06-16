@@ -81,14 +81,16 @@ function InfoCell({
 }
 
 /** Regel-Blurb für nicht kaufbare Felder. */
-function tileBlurb(tile: Tile): string | null {
+function tileBlurb(tile: Tile, jackpotRule: boolean): string | null {
   switch (tile.type) {
     case "go":
       return `Jede Runde ${formatMoney(GO_SALARY)} Gehalt — der einzige garantierte Cashflow deines Lebens.`;
     case "jail":
       return `Nur zu Besuch? Glück gehabt. Sonst: Pasch würfeln, ${formatMoney(JAIL_FINE)} Kaution zahlen oder den Strafverteidiger-Joker ziehen.`;
     case "free-parking":
-      return "Hier passiert: nichts. Einfach mal den Reichtum sacken lassen.";
+      return jackpotRule
+        ? "Hausregel Sylt-Urlaub: Steuern, Strafen & Kautionen landen hier statt bei der Bank. Wer auf Sylt einläuft, kassiert den kompletten Topf."
+        : "Hier passiert: nichts. Einfach mal den Reichtum sacken lassen.";
     case "go-to-jail":
       return "Direkt in die U-Haft. Kein Gehalt, kein Vergleich, kein Mitleid.";
     case "card":
@@ -114,7 +116,7 @@ export function PropertyPopover({ tileId, state, onClose }: PropertyPopoverProps
     : -1;
   const owner = ownerIndex >= 0 ? state.players[ownerIndex] : null;
   const groupMeta = tile.type === "street" ? GROUPS[tile.group] : null;
-  const blurb = tileBlurb(tile);
+  const blurb = tileBlurb(tile, !!state.houseRules.freeParkingJackpot);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -271,6 +273,19 @@ export function PropertyPopover({ tileId, state, onClose }: PropertyPopoverProps
             <div className="rounded-lg border border-bear/40 bg-bear/10 px-3 py-2 text-center">
               <span className="money text-base font-bold text-bear">
                 -{formatMoney(tile.amount)}
+              </span>
+            </div>
+          )}
+
+          {tile.type === "free-parking" && state.houseRules.freeParkingJackpot && (
+            <div className="rounded-lg border border-bull/40 bg-bull/10 px-3 py-2 text-center">
+              <div className="text-[10px] uppercase tracking-wider text-ice/50">
+                Sylt-Topf 🏖️
+              </div>
+              <span className="money text-lg font-bold text-bull">
+                {state.syltPot > 0
+                  ? `+${formatMoney(state.syltPot)}`
+                  : "Leer — noch kein Cashflow"}
               </span>
             </div>
           )}

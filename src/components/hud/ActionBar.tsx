@@ -196,7 +196,11 @@ export function ActionBar({ state, meId, send, onOpenTrade, onOpenPortfolio }: A
               Verkauf — <span className="money text-gold">{formatMoney(tile.price)}</span>
             </span>
           </p>
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <div
+            className={`mt-2.5 grid gap-2 ${
+              state.houseRules.mayDecline ? "grid-cols-3" : "grid-cols-2"
+            }`}
+          >
             <motion.button
               whileTap={{ scale: 0.96 }}
               className={BTN_SOLID}
@@ -205,8 +209,13 @@ export function ActionBar({ state, meId, send, onOpenTrade, onOpenPortfolio }: A
             >
               ✍️ Kaufen
             </motion.button>
+            {state.houseRules.mayDecline && (
+              <button className={BTN_GHOST} onClick={() => send({ type: "pass-buy" })}>
+                🙅 Ablehnen
+              </button>
+            )}
             <button className={BTN_GHOST} onClick={() => send({ type: "decline-buy" })}>
-              🔨 Lieber Auktion
+              🔨 Auktion
             </button>
           </div>
         </div>

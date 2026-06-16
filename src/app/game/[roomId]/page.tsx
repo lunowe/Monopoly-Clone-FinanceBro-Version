@@ -5,8 +5,18 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { TOKENS, getToken } from "@/lib/tokens";
-import { MIN_PLAYERS, MAX_PLAYERS, type TokenId } from "@/lib/types";
-import { isValidRoomCode } from "@/lib/format";
+import {
+  MIN_PLAYERS,
+  MAX_PLAYERS,
+  DEFAULT_HOUSE_RULES,
+  START_CASH,
+  MIN_START_CASH,
+  MAX_START_CASH,
+  START_CASH_STEP,
+  clampStartCash,
+  type TokenId,
+} from "@/lib/types";
+import { isValidRoomCode, formatMoney } from "@/lib/format";
 import { useGame } from "@/lib/useGame";
 import { Board } from "@/components/board/Board";
 import { PlayerPanel } from "@/components/hud/PlayerPanel";
@@ -21,6 +31,14 @@ import { GameOver } from "@/components/dialogs/GameOver";
 
 const inputClass =
   "w-full rounded-xl border border-night-600 bg-night-900/80 px-4 py-3 text-sm text-white placeholder:text-ice/50 outline-none transition focus:border-bull/60 focus:ring-2 focus:ring-bull/20";
+
+/** Schnellwahl fürs Startkapital — alle Werte ∈ [MIN_START_CASH, MAX_START_CASH]. */
+const CASH_PRESETS = [
+  { value: 800, label: "Bootstrap" },
+  { value: START_CASH, label: "Standard" },
+  { value: 2500, label: "Series A" },
+  { value: 4000, label: "Trust Fund" },
+] as const;
 
 /* ------------------------------------------------------------------ */
 /* Kleinkram                                                           */
@@ -146,6 +164,12 @@ export default function GameRoomPage() {
 
   // Lobby
   const [copied, setCopied] = useState(false);
+  // Hausregel: freie Kaufentscheidung (kaufen / ablehnen / Auktion). Default an.
+  const [mayDecline, setMayDecline] = useState(true);
+  // Hausregel: "Sylt-Urlaub" (Frei Parken mit Jackpot). Default aus (Monopoly-Standard).
+  const [freeParkingJackpot, setFreeParkingJackpot] = useState(false);
+  // Startkapital pro Spieler (vom Host gewählt). Default = Standard-Pre-Seed.
+  const [startCash, setStartCash] = useState(START_CASH);
 
   // Dialoge (von ActionBar geöffnet)
   const [tradeOpen, setTradeOpen] = useState(false);
@@ -390,10 +414,116 @@ export default function GameRoomPage() {
             ))}
           </ul>
 
+          {/* Startkapital + Hausregeln — nur der Host konfiguriert */}
+          {isHost ? (
+            <>
+            <div className="rounded-xl border border-night-600 bg-night-800/40 p-3">
+              <div className="flex items-baseline justify-between">
+                <p className="text-xs font-bold tracking-widest text-ice uppercase">
+                  Startkapital
+                </p>
+                <span className="money text-lg font-bold text-gold">
+                  {formatMoney(startCash)}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs font-normal text-ice/70">
+                Pre-Seed, das jeder Gründer beim Opening Bell bekommt.
+              </p>
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Startkapital senken"
+                  onClick={() => setStartCash((c) => clampStartCash(c - START_CASH_STEP))}
+                  disabled={startCash <= MIN_START_CASH}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-night-600 bg-night-900/60 text-lg font-bold text-white transition hover:border-bull hover:text-bull disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  −
+                </button>
+                <input
+                  type="range"
+                  min={MIN_START_CASH}
+                  max={MAX_START_CASH}
+                  step={START_CASH_STEP}
+                  value={startCash}
+                  onChange={(e) => setStartCash(clampStartCash(Number(e.target.value)))}
+                  className="h-1.5 flex-1 cursor-pointer accent-bull"
+                  aria-label="Startkapital"
+                />
+                <button
+                  type="button"
+                  aria-label="Startkapital erhöhen"
+                  onClick={() => setStartCash((c) => clampStartCash(c + START_CASH_STEP))}
+                  disabled={startCash >= MAX_START_CASH}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-night-600 bg-night-900/60 text-lg font-bold text-white transition hover:border-bull hover:text-bull disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  +
+                </button>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {CASH_PRESETS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => setStartCash(p.value)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                      startCash === p.value
+                        ? "border-bull bg-bull/15 text-bull"
+                        : "border-night-600 bg-night-900/40 text-ice/80 hover:border-ice/40 hover:text-white"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-xl border border-night-600 bg-night-800/40 p-3">
+              <p className="mb-2 text-xs font-bold tracking-widest text-ice uppercase">
+                Hausregeln
+              </p>
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={mayDecline}
+                  onChange={(e) => setMayDecline(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-bull"
+                />
+                <span className="text-sm text-white">
+                  Freie Kaufentscheidung
+                  <span className="mt-0.5 block text-xs font-normal text-ice/70">
+                    Wer auf eine freie Immobilie kommt, darf <strong>kaufen</strong>,{" "}
+                    <strong>ablehnen</strong> oder <strong>versteigern</strong>. Aus: nur
+                    kaufen oder Auktion — bei zu wenig Cash sofort Zwangsauktion.
+                  </span>
+                </span>
+              </label>
+              <label className="mt-3 flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={freeParkingJackpot}
+                  onChange={(e) => setFreeParkingJackpot(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-bull"
+                />
+                <span className="text-sm text-white">
+                  Sylt-Urlaub 🏖️
+                  <span className="mt-0.5 block text-xs font-normal text-ice/70">
+                    Steuern, Strafen & Kautionen fließen in einen <strong>Topf</strong> statt
+                    zur Bank. Wer auf <strong>Sylt-Urlaub</strong> landet, kassiert alles. Aus:
+                    Frei Parken ist neutral.
+                  </span>
+                </span>
+              </label>
+            </div>
+            </>
+          ) : (
+            <p className="rounded-xl border border-night-600 bg-night-800/40 px-3 py-2 text-xs text-ice/70">
+              Der Host legt Startkapital & Hausregeln fest (z. B. „Freie Kaufentscheidung").
+            </p>
+          )}
+
           {isHost ? (
             <button
               type="button"
-              onClick={() => startGame()}
+              onClick={() => startGame({ ...DEFAULT_HOUSE_RULES, mayDecline, freeParkingJackpot, startCash })}
               disabled={!canStart}
               className="w-full animate-pulse-bull rounded-xl bg-bull px-4 py-3 text-sm font-bold text-night-950 transition hover:brightness-110 active:scale-[0.99] disabled:animate-none disabled:cursor-not-allowed disabled:opacity-40"
             >

@@ -22,7 +22,7 @@ export const BOARD: Tile[] = [
     type: "go",
     name: "GEHALTSEINGANG",
     icon: "💶",
-    tagline: "Gehalt + Bonus eingegangen. Gönnung ist eingeplant.",
+    tagline: "Gehalt + Bonus eingegangen. Punktlandung = doppeltes Gehalt. Gönnung ist eingeplant.",
   },
   {
     id: 1,

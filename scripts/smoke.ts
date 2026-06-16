@@ -22,7 +22,7 @@ import type {
     ServerToClientEvents,
     TokenId,
 } from "../src/lib/types";
-import { JAIL_FINE, MIN_BID_INCREMENT } from "../src/lib/types";
+import { JAIL_FINE, MIN_BID_INCREMENT, DEFAULT_HOUSE_RULES } from "../src/lib/types";
 
 type BotSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -332,7 +332,9 @@ async function main(): Promise<void> {
         }
     }, 1000);
 
-    const started = await host.timeout(ACK_TIMEOUT_MS).emitWithAck("game:start");
+    const started = await host
+        .timeout(ACK_TIMEOUT_MS)
+        .emitWithAck("game:start", { houseRules: DEFAULT_HOUSE_RULES });
     if (!started.ok) throw new Error(`game:start fehlgeschlagen: ${started.error}`);
     console.log("🔔 IPO durch — das Game läuft. Bots traden jetzt unbeaufsichtigt.");
 }
