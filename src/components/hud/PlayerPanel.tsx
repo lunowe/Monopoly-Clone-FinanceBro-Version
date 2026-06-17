@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { ColorGroup, GameState, GameViewProps, PlayerState } from "@/lib/types";
+import { BOT_LEVELS } from "@/lib/types";
 import { GROUPS } from "@/lib/board";
 import { getToken } from "@/lib/tokens";
 import { formatMoney } from "@/lib/format";
@@ -135,6 +136,16 @@ function PlayerRow({
             {isMe && (
               <span className="rounded-full bg-bull px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-night-950">
                 Du
+              </span>
+            )}
+            {player.isBot && (
+              <span
+                className="rounded-full border border-night-600 bg-night-700/70 px-1.5 py-px text-[9px] font-bold text-ice"
+                title={`KI-Mitspieler — ${
+                  BOT_LEVELS.find((b) => b.id === player.botLevel)?.label ?? "Bot"
+                }`}
+              >
+                🤖{BOT_LEVELS.find((b) => b.id === player.botLevel)?.emoji ?? ""}
               </span>
             )}
             {player.inJail && !player.bankrupt && (

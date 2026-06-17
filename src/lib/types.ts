@@ -54,6 +54,46 @@ export interface TokenMeta {
 }
 
 /* ------------------------------------------------------------------ */
+/* Bots (KI-Mitspieler)                                                */
+/* ------------------------------------------------------------------ */
+
+/** Spielstärke eines KI-Mitspielers, in der Lobby pro Bot wählbar. */
+export type BotLevel = "praktikant" | "analyst" | "portfolio-manager";
+
+export interface BotLevelMeta {
+  id: BotLevel;
+  emoji: string;
+  label: string;
+  blurb: string;
+}
+
+/** Metadaten der Bot-Stufen für die Lobby-UI (Reihenfolge = schwach → stark). */
+export const BOT_LEVELS: BotLevelMeta[] = [
+  {
+    id: "praktikant",
+    emoji: "🎓",
+    label: "Praktikant",
+    blurb: "Kauft drauflos, baut nie, tradet nie. Zum Aufwärmen.",
+  },
+  {
+    id: "analyst",
+    emoji: "📊",
+    label: "Analyst",
+    blurb: "Baut Monopole aus, hält Cash-Puffer, zockt Auktionen mit.",
+  },
+  {
+    id: "portfolio-manager",
+    emoji: "💼",
+    label: "Portfolio-Manager",
+    blurb: "Pitcht aktiv Deals, denkt in Monopolen, spielt auf Exit.",
+  },
+];
+
+export function isBotLevel(value: unknown): value is BotLevel {
+  return BOT_LEVELS.some((b) => b.id === value);
+}
+
+/* ------------------------------------------------------------------ */
 /* Board / Tiles                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -171,6 +211,12 @@ export interface PlayerState {
   getOutOfJailCards: number; // Strafverteidiger-Joker
   bankrupt: boolean;
   connected: boolean;
+  /** true für KI-Mitspieler (server-gesteuert). Fehlt = menschlicher Spieler.
+   *  Rein kosmetisch in der Engine (keine Regel hängt davon ab) — nur damit UI
+   *  und Bot-Treiber Bots erkennen. */
+  isBot?: boolean;
+  /** Spielstärke des Bots; nur gesetzt, wenn isBot. */
+  botLevel?: BotLevel;
 }
 
 export interface TileOwnership {
@@ -385,6 +431,10 @@ export interface LobbyPlayer {
   name: string;
   token: TokenId;
   connected: boolean;
+  /** true für KI-Mitspieler; fehlt = Mensch. */
+  isBot?: boolean;
+  /** Spielstärke des Bots; nur gesetzt, wenn isBot. */
+  botLevel?: BotLevel;
 }
 
 export interface RoomSnapshot {
@@ -420,6 +470,16 @@ export interface StartGamePayload {
   houseRules: HouseRules;
 }
 
+export interface AddBotPayload {
+  /** gewünschte Spielstärke des neuen Bots */
+  level: BotLevel;
+}
+
+export interface RemoveBotPayload {
+  /** playerId des zu entfernenden Bots */
+  botId: string;
+}
+
 export type AckResponse<T> = { ok: true; data: T } | { ok: false; error: string };
 
 export interface ClientToServerEvents {
@@ -442,6 +502,14 @@ export interface ClientToServerEvents {
   ) => void;
   "game:action": (
     action: PlayerAction,
+    ack: (res: AckResponse<null>) => void
+  ) => void;
+  "lobby:add-bot": (
+    payload: AddBotPayload,
+    ack: (res: AckResponse<{ botId: string }>) => void
+  ) => void;
+  "lobby:remove-bot": (
+    payload: RemoveBotPayload,
     ack: (res: AckResponse<null>) => void
   ) => void;
 }
@@ -479,6 +547,10 @@ export interface GameClient {
   startGame(houseRules: HouseRules): void;
   send(action: PlayerAction): void;
   leave(): void;
+  /** Host-only: KI-Mitspieler der gewählten Stufe in die Lobby setzen. */
+  addBot(level: BotLevel): void;
+  /** Host-only: KI-Mitspieler wieder aus der Lobby entfernen. */
+  removeBot(botId: string): void;
 }
 
 /* ------------------------------------------------------------------ */

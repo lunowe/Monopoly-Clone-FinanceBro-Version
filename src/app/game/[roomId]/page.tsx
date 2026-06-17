@@ -13,6 +13,7 @@ import {
   MIN_START_CASH,
   MAX_START_CASH,
   START_CASH_STEP,
+  BOT_LEVELS,
   clampStartCash,
   type TokenId,
 } from "@/lib/types";
@@ -154,7 +155,18 @@ export default function GameRoomPage() {
   // roomId aus der URL durchreichen — nur so greift der Auto-Rejoin
   // aus localStorage nach Reload/Navigation (sonst Dead-End im Join-Form).
   const client = useGame(roomId);
-  const { connected, playerId, snapshot, lastError, joinRoom, startGame, send, leave } = client;
+  const {
+    connected,
+    playerId,
+    snapshot,
+    lastError,
+    joinRoom,
+    startGame,
+    send,
+    leave,
+    addBot,
+    removeBot,
+  } = client;
 
   // Join-Form
   const [joinName, setJoinName] = useState("");
@@ -361,7 +373,11 @@ export default function GameRoomPage() {
             </span>
           </h2>
           <ul className="flex flex-col gap-2">
-            {snap.lobby.map((p) => (
+            {snap.lobby.map((p) => {
+              const botMeta = p.isBot
+                ? BOT_LEVELS.find((b) => b.id === p.botLevel)
+                : null;
+              return (
               <li
                 key={p.id}
                 className="flex items-center gap-3 rounded-xl border border-night-600 bg-night-800/60 px-4 py-2.5"
@@ -369,27 +385,46 @@ export default function GameRoomPage() {
                 <span className="text-2xl" title={getToken(p.token).flavor}>
                   {getToken(p.token).emoji}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">
-                  {p.name}
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-sm font-medium text-white">
+                  <span className="truncate">{p.name}</span>
                   {p.id === snap.hostId && (
-                    <span className="ml-1.5" title="Host — Founding Partner">
-                      👑
-                    </span>
+                    <span title="Host — Founding Partner">👑</span>
                   )}
                   {p.id === playerId && (
-                    <span className="ml-1.5 rounded-md bg-bull/15 px-1.5 py-0.5 text-[10px] font-bold text-bull">
+                    <span className="rounded-md bg-bull/15 px-1.5 py-0.5 text-[10px] font-bold text-bull">
                       DU
                     </span>
                   )}
+                  {botMeta && (
+                    <span
+                      title={botMeta.blurb}
+                      className="shrink-0 rounded-md border border-night-600 bg-night-700/70 px-1.5 py-0.5 text-[10px] font-bold text-ice"
+                    >
+                      🤖 {botMeta.label}
+                    </span>
+                  )}
                 </span>
-                <span
-                  title={p.connected ? "Online" : "Offline"}
-                  className={`h-2 w-2 shrink-0 rounded-full ${
-                    p.connected ? "animate-pulse-bull bg-bull" : "bg-night-600"
-                  }`}
-                />
+                {p.isBot && isHost ? (
+                  <button
+                    type="button"
+                    onClick={() => removeBot(p.id)}
+                    title="Bot entfernen"
+                    aria-label={`${p.name} entfernen`}
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded-md border border-night-600 text-xs text-ice/70 transition hover:border-bear/60 hover:text-bear"
+                  >
+                    ✕
+                  </button>
+                ) : (
+                  <span
+                    title={p.connected ? "Online" : "Offline"}
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      p.connected ? "animate-pulse-bull bg-bull" : "bg-night-600"
+                    }`}
+                  />
+                )}
               </li>
-            ))}
+              );
+            })}
             {/* Freie Plätze: charmant leer statt einfach weg */}
             {Array.from({ length: MAX_PLAYERS - snap.lobby.length }, (_, i) => (
               <li
@@ -413,6 +448,46 @@ export default function GameRoomPage() {
               </li>
             ))}
           </ul>
+
+          {/* Bots — der Host füllt die Runde mit KI-Mitspielern (Anzahl frei) */}
+          {isHost && (
+            <div className="rounded-xl border border-night-600 bg-night-800/40 p-3">
+              <p className="text-xs font-bold tracking-widest text-ice uppercase">
+                Bots
+              </p>
+              <p className="mt-0.5 mb-2.5 text-xs font-normal text-ice/70">
+                Füll die Runde mit KI-Mitspielern — Anzahl und Stärke ganz wie du
+                willst.
+              </p>
+              <div className="flex flex-col gap-1.5">
+                {BOT_LEVELS.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => addBot(b.id)}
+                    disabled={snap.lobby.length >= MAX_PLAYERS}
+                    className="flex items-center gap-2.5 rounded-lg border border-night-600 bg-night-900/40 px-3 py-2 text-left transition hover:border-bull/50 hover:bg-night-700/50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <span className="text-lg leading-none">{b.emoji}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-white">
+                        + {b.label}
+                      </span>
+                      <span className="block text-[11px] leading-snug text-ice/60">
+                        {b.blurb}
+                      </span>
+                    </span>
+                    <span className="text-lg font-bold text-bull">＋</span>
+                  </button>
+                ))}
+              </div>
+              {snap.lobby.length >= MAX_PLAYERS && (
+                <p className="mt-2 text-[11px] text-ice/50">
+                  Cap Table voll — erst jemanden rauswerfen.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Startkapital + Hausregeln — nur der Host konfiguriert */}
           {isHost ? (

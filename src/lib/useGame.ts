@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 
 import type {
+  BotLevel,
   GameClient,
   HouseRules,
   PlayerAction,
@@ -277,6 +278,32 @@ export function useGame(initialRoomId?: string): GameClient {
     [setError]
   );
 
+  const addBot = useCallback(
+    (level: BotLevel): void => {
+      void getSocket()
+        .timeout(ACK_TIMEOUT_MS)
+        .emitWithAck("lobby:add-bot", { level })
+        .then((res) => {
+          if (!res.ok) setError(res.error);
+        })
+        .catch(() => setError("Keine Antwort vom Server — Bot nicht gesetzt."));
+    },
+    [setError]
+  );
+
+  const removeBot = useCallback(
+    (botId: string): void => {
+      void getSocket()
+        .timeout(ACK_TIMEOUT_MS)
+        .emitWithAck("lobby:remove-bot", { botId })
+        .then((res) => {
+          if (!res.ok) setError(res.error);
+        })
+        .catch(() => setError("Keine Antwort vom Server — Bot bleibt vorerst."));
+    },
+    [setError]
+  );
+
   const leave = useCallback((): void => {
     const rid = roomIdRef.current;
     getSocket().emit("room:leave");
@@ -296,5 +323,7 @@ export function useGame(initialRoomId?: string): GameClient {
     startGame,
     send,
     leave,
+    addBot,
+    removeBot,
   };
 }

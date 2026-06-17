@@ -30,6 +30,7 @@ import {
 } from "./types";
 import type {
   AuctionState,
+  BotLevel,
   CardDeck,
   CardEffect,
   ColorGroup,
@@ -152,7 +153,13 @@ function requireCurrent(state: GameState, playerId: string): void {
 
 export function createGame(
   roomId: string,
-  players: { id: string; name: string; token: TokenId }[],
+  players: {
+    id: string;
+    name: string;
+    token: TokenId;
+    isBot?: boolean;
+    botLevel?: BotLevel;
+  }[],
   seed: number,
   houseRules: HouseRules = DEFAULT_HOUSE_RULES
 ): GameState {
@@ -180,6 +187,7 @@ export function createGame(
       getOutOfJailCards: 0,
       bankrupt: false,
       connected: true,
+      ...(p.isBot ? { isBot: true, botLevel: p.botLevel } : {}),
     })),
     currentPlayerId: players[0].id,
     dice: null,
